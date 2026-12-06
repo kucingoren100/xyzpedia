@@ -2,8 +2,12 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession, canAdminMutate } from "@/lib/adminAuth";
 import { logAuditEvent } from "@/lib/audit";
+import { syncXavieraToDatabase } from "@/lib/xavieraSync";
 
 export const dynamic = "force-dynamic";
+
+let lastAutoXavieraSyncAt = 0;
+const AUTO_SYNC_TTL_MS = 5 * 60 * 1000;
 
 export async function GET(req: Request) {
   try {
@@ -15,6 +19,15 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const category = searchParams.get("category") || "ALL";
     const search = searchParams.get("search")?.trim() || "";
+
+    // Auto-sync Xaviera live stock at most once every 5 minutes when admin loads products
+    const now = Date.now();
+    if (now - lastAutoXavieraSyncAt > AUTO_SYNC_TTL_MS) {
+      lastAutoXavieraSyncAt = now;
+      await syncXavieraToDatabase({ updateSellingPrice: false }).catch((err) => {
+        console.warn("[Admin Products GET] Auto Xaviera sync skipped:", err);
+      });
+    }
 
     const where: any = {};
     if (category !== "ALL") {

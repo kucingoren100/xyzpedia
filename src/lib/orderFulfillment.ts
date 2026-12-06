@@ -189,18 +189,22 @@ export async function startFulfillment(orderId: string) {
         });
         return { success: true, supplier: "XAVIERA", processing: true };
       } else {
-        console.error("[startFulfillment] Xaviera order error:", xavRes.message);
-        await prisma.order.update({
-          where: { id: order.id },
-          data: {
-            fulfillmentError: xavRes.message || "Gagal membuat order ke Xaviera.",
-          },
-        });
-        return { success: false, reason: xavRes.message };
+        const errMsg = xavRes.message || "Gagal membuat order ke Xaviera.";
+        console.error("[startFulfillment] Xaviera order error:", errMsg);
+        if (/stok\s*tidak\s*cukup|tersisa\s*0|out\s*of\s*stock/i.test(errMsg)) {
+          await prisma.productItem.update({
+            where: { id: order.productItemId },
+            data: { stockStatus: "OUT_OF_STOCK" },
+          }).catch(() => {});
+        }
+        await markFailed(order.id, errMsg);
+        return { success: false, status: OrderStatus.FAILED, reason: errMsg };
       }
     } catch (err: any) {
+      const errMsg = err?.message || "Gagal menghubungi Xaviera.";
       console.error("[startFulfillment] Xaviera fulfillment exception:", err);
-      return { success: false, reason: err?.message || "Gagal menghubungi Xaviera." };
+      await markFailed(order.id, errMsg);
+      return { success: false, status: OrderStatus.FAILED, reason: errMsg };
     }
   }
 

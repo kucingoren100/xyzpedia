@@ -127,13 +127,28 @@ export async function createOrder(data: CreateOrderInput) {
     }
 
     if (isXaviera) {
-      const { getXavieraBalanceCached } = await import("@/lib/xaviera");
-      const currentBalance = await getXavieraBalanceCached();
+      const { getXavieraBalanceCached, getXavieraProductsCached, getXavieraLiveVariantStock } = await import("@/lib/xaviera");
+      const [currentBalance, liveProducts] = await Promise.all([
+        getXavieraBalanceCached(),
+        getXavieraProductsCached(),
+      ]);
       const requiredCost = item.supplierPrice || Math.round(item.price * 0.8);
       if (currentBalance !== null && requiredCost > currentBalance) {
         return {
           success: false,
           error: `Varian item "${item.name}" saat ini belum tersedia. Silakan pilih varian lain atau hubungi admin.`,
+        };
+      }
+
+      const liveStock = getXavieraLiveVariantStock(liveProducts, item.sku);
+      if (liveStock !== null && liveStock <= 0) {
+        await prisma.productItem.update({
+          where: { id: item.id },
+          data: { stockStatus: "OUT_OF_STOCK" },
+        }).catch(() => {});
+        return {
+          success: false,
+          error: `Stok varian "${item.name}" di supplier sedang habis. Silakan pilih varian lain atau cek beberapa saat lagi.`,
         };
       }
     }

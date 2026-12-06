@@ -4,6 +4,7 @@ import { OrderStatus } from "@/lib/orderStatus";
 import { startFulfillment } from "@/lib/orderFulfillment";
 import { QiosPayClient } from "@/lib/qiospay";
 import { markOrderPaid } from "@/lib/orderStatus";
+import { syncXavieraToDatabase } from "@/lib/xavieraSync";
 
 export const dynamic = "force-dynamic";
 
@@ -81,6 +82,11 @@ export async function GET(req: NextRequest) {
       await startFulfillment(order.id);
       results.reconciledStuckPaid++;
     }
+
+    // 3. Keep Xaviera live stock synced in DB (selling prices preserved)
+    await syncXavieraToDatabase({ updateSellingPrice: false }).catch((err) => {
+      console.warn("[Cron Reconcile] Xaviera stock sync skipped:", err);
+    });
 
     return NextResponse.json({
       success: true,

@@ -11,7 +11,7 @@ import { ArrowLeft, Clock, ShieldCheck, Zap } from "lucide-react";
 import { GameCurrencyIcon, getGameCurrencyMeta } from "@/components/GameCurrencyIcon";
 import { getWebCondition } from "@/lib/webCondition";
 import { getDigiflazzBalanceCached } from "@/lib/digiflazz";
-import { getXavieraBalanceCached } from "@/lib/xaviera";
+import { getXavieraBalanceCached, getXavieraProductsCached, getXavieraLiveVariantStock } from "@/lib/xaviera";
 
 export const revalidate = 60;
 
@@ -101,11 +101,16 @@ export default async function ProductPage({ params }: ProductPageProps) {
     (product.categorySlug === "akun-premium" && product.developer?.toLowerCase() !== "manual");
 
   let xavieraBalance: number | null = null;
+  let xavieraProducts: any[] | null = null;
   if (isXavieraProduct) {
     try {
-      xavieraBalance = await getXavieraBalanceCached();
+      [xavieraBalance, xavieraProducts] = await Promise.all([
+        getXavieraBalanceCached(),
+        getXavieraProductsCached(),
+      ]);
     } catch {
       xavieraBalance = null;
+      xavieraProducts = null;
     }
   }
 
@@ -136,6 +141,16 @@ export default async function ProductPage({ params }: ProductPageProps) {
     if (isXavieraItem && xavieraBalance !== null) {
       const requiredCost = item.supplierPrice || Math.round(item.price * 0.8);
       if (requiredCost > xavieraBalance) {
+        return {
+          ...item,
+          stockStatus: "OUT_OF_STOCK",
+        };
+      }
+    }
+
+    if (isXavieraItem && xavieraProducts !== null) {
+      const liveStock = getXavieraLiveVariantStock(xavieraProducts, item.sku);
+      if (liveStock !== null && liveStock <= 0) {
         return {
           ...item,
           stockStatus: "OUT_OF_STOCK",

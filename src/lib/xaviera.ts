@@ -32,12 +32,56 @@ const XAVIERA_PRODUCT_MAP: Record<string, string> = {
   wetv: "p_79025547fd58dd84",
 };
 
-// Memory cache for Xaviera balance (60s TTL)
+// Memory cache for Xaviera balance & products (60s TTL)
 let cachedXavieraBalance: { saldo: number; timestamp: number } | null = null;
+let cachedXavieraProducts: { products: any[]; timestamp: number } | null = null;
 const XAVIERA_BALANCE_CACHE_TTL = 60 * 1000;
 
 export function updateXavieraBalanceCache(saldo: number) {
   cachedXavieraBalance = { saldo, timestamp: Date.now() };
+}
+
+/**
+ * Dapatkan katalog live Xaviera dengan caching 60s untuk validasi stok sebelum checkout
+ */
+export async function getXavieraProductsCached(forceRefresh = false): Promise<any[] | null> {
+  const now = Date.now();
+  if (!forceRefresh && cachedXavieraProducts && now - cachedXavieraProducts.timestamp < XAVIERA_BALANCE_CACHE_TTL) {
+    return cachedXavieraProducts.products;
+  }
+
+  try {
+    const client = new XavieraClient();
+    const res = await client.getProducts();
+    if (res.success && Array.isArray(res.products)) {
+      cachedXavieraProducts = { products: res.products, timestamp: now };
+      return res.products;
+    }
+    return cachedXavieraProducts ? cachedXavieraProducts.products : null;
+  } catch (err) {
+    console.warn("[Xaviera] Gagal mengambil katalog live, fallback ke cache:", err);
+    return cachedXavieraProducts ? cachedXavieraProducts.products : null;
+  }
+}
+
+/**
+ * Resolve live stock count for a Xaviera SKU from cached catalog (returns null if not found)
+ */
+export function getXavieraLiveVariantStock(products: any[] | null, sku: string): number | null {
+  if (!products || !sku) return null;
+  const targetVariantId = sku.replace(/^XAV-/, "").trim();
+  for (const p of products) {
+    const matchedVariant = Array.isArray(p.variants)
+      ? p.variants.find((v: any) => v.id === targetVariantId)
+      : null;
+    if (matchedVariant) {
+      return Number(matchedVariant.stock ?? 0);
+    }
+    if (p.id === targetVariantId) {
+      return Number(p.stock ?? 0);
+    }
+  }
+  return null;
 }
 
 /**

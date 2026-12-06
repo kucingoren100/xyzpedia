@@ -35,6 +35,13 @@ vi.mock("@/lib/whatsapp", () => ({
   notifyBuyerOrderSuccess: vi.fn().mockResolvedValue(undefined),
 }));
 
+const mockXavieraCreateOrder = vi.fn();
+vi.mock("@/lib/xaviera", () => ({
+  XavieraClient: class {
+    createOrder = (...args: unknown[]) => mockXavieraCreateOrder(...args);
+  },
+}));
+
 import { redactPII } from "@/lib/logger";
 import { siteUrl } from "@/lib/siteUrl";
 import { canTransition } from "@/lib/orderStatus";
@@ -153,6 +160,53 @@ describe("Webhook, Atomic Vault Fulfillment & Security Redaction", () => {
         where: { id: "item_manual_1" },
         data: { stockStatus: "OUT_OF_STOCK" },
       });
+    });
+
+    it("marks Xaviera order FAILED and updates variant OUT_OF_STOCK when supplier stock is empty", async () => {
+      mockOrderUpdateMany.mockResolvedValueOnce({ count: 1 });
+      mockOrderFindUniqueOrThrow.mockResolvedValueOnce({
+        id: "ord_xav_1",
+        invoiceNumber: "INV-XAV-OUT",
+        productItemId: "item_xav_1",
+        totalAmount: 5000,
+        paymentMethod: "QRIS",
+        targetUserId: "buyer@gmail.com",
+        targetZoneId: null,
+        customerEmail: "buyer@gmail.com",
+        customerPhone: null,
+        product: { name: "Meitu VIP", slug: "meitu", categorySlug: "akun-premium" },
+        productItem: { id: "item_xav_1", name: "Meitu Sharing 7 Hari", sku: "XAV-vr_9be6aa8fdbf7da42", supplier: "XAVIERA" },
+      });
+      mockXavieraCreateOrder.mockResolvedValueOnce({
+        success: false,
+        message: "Stok tidak cukup. Tersisa 0.",
+      });
+      mockItemUpdate.mockResolvedValueOnce({});
+      mockOrderUpdate.mockResolvedValueOnce({
+        id: "ord_xav_1",
+        invoiceNumber: "INV-XAV-OUT",
+        totalAmount: 5000,
+        product: { name: "Meitu VIP" },
+        productItem: { name: "Meitu Sharing 7 Hari" },
+        customerEmail: "buyer@gmail.com",
+      });
+
+      const res = await startFulfillment("ord_xav_1");
+      expect(res.success).toBe(false);
+      expect(res.status).toBe("FAILED");
+      expect(mockItemUpdate).toHaveBeenCalledWith({
+        where: { id: "item_xav_1" },
+        data: { stockStatus: "OUT_OF_STOCK" },
+      });
+      expect(mockOrderUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: "ord_xav_1" },
+          data: expect.objectContaining({
+            status: "FAILED",
+            fulfillmentError: "Stok tidak cukup. Tersisa 0.",
+          }),
+        })
+      );
     });
   });
 });
