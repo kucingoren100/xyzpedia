@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import KatalogClient from "@/components/KatalogClient";
 import { Suspense } from "react";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
 
 export default async function KatalogPage() {
   const categories = await prisma.category.findMany({

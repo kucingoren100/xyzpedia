@@ -5,7 +5,7 @@ import StorefrontClient from "@/components/StorefrontClient";
 import FlashSaleSection from "@/components/FlashSaleSection";
 import SecurityTrustBanner from "@/components/SecurityTrustBanner";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const [categories, products, banners, reviewAgg] = await Promise.all([
