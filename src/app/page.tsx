@@ -8,7 +8,7 @@ import SecurityTrustBanner from "@/components/SecurityTrustBanner";
 export const revalidate = 60;
 
 export default async function HomePage() {
-  const [categories, products, banners] = await Promise.all([
+  const [categories, products, banners, reviewAgg] = await Promise.all([
     prisma.category.findMany({
       orderBy: { order: "asc" },
     }),
@@ -35,12 +35,34 @@ export default async function HomePage() {
       where: { isActive: true },
       orderBy: { order: "asc" },
     }),
+    prisma.review.aggregate({
+      where: { isPublished: true },
+      _avg: { rating: true },
+      _count: { id: true },
+    }),
   ]);
+
+  const categoryCounts: Record<string, number> = {};
+  for (const product of products) {
+    categoryCounts[product.categorySlug] = (categoryCounts[product.categorySlug] || 0) + 1;
+  }
+
+  const reviewStats = {
+    averageRating:
+      reviewAgg._count.id > 0 && reviewAgg._avg.rating != null
+        ? Number(reviewAgg._avg.rating.toFixed(1))
+        : null,
+    totalReviews: reviewAgg._count.id || 0,
+  };
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-8 py-4 sm:py-6 space-y-6 sm:space-y-8 md:space-y-10">
       {/* Promotional Hero Section */}
-      <HeroBanner />
+      <HeroBanner
+        categoryCounts={categoryCounts}
+        totalProducts={products.length}
+        reviewStats={reviewStats}
+      />
 
       {/* Dynamic Graphic Banner Carousel */}
       {banners.length > 0 && <PromoBannerCarousel banners={banners} />}

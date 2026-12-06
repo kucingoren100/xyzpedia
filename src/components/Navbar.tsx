@@ -1,94 +1,100 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { Suspense, useState, useEffect, useRef } from "react";
-import { Truck } from "lucide-react";
+import { ChevronDown, Truck } from "lucide-react";
 import TopMarquee from "./TopMarquee";
 import BrandLogo from "./BrandLogo";
 import { ThemeToggle } from "./ThemeProvider";
 
+const MORE_LINKS = [
+  { label: "Kalkulator MLBB", href: "/kalkulator" },
+  { label: "Bantuan & FAQ", href: "/bantuan" },
+  { label: "Kebijakan & Garansi", href: "/kebijakan" },
+];
+
 function NavLinks() {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const currentCat = searchParams.get("cat");
+  const [openPath, setOpenPath] = useState<string | null>(null);
+  const moreOpen = openPath === pathname;
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const isKatalog = pathname === "/katalog";
-  const isGame = isKatalog && currentCat === "game-topup";
-  const isAkun = isKatalog && currentCat === "akun-premium";
-  const isVoucher = isKatalog && currentCat === "voucher-digital";
-  const isPulsa = (isKatalog && currentCat === "pulsa-ewallet") || pathname === "/pulsa-ewallet";
-  const isSemua = isKatalog && (!currentCat || currentCat === "all");
-  const isBantuan = pathname === "/bantuan";
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setOpenPath(null);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  const navItemClass = (active: boolean) =>
+    `whitespace-nowrap px-3 py-1.5 rounded-lg transition-colors ${
+      active
+        ? "bg-[#ffd731] text-black ink-border shadow-[1.5px_1.5px_0px_0px_#000000]"
+        : "text-carbon dark:text-gray-200 hover:text-[#fb4903] dark:hover:text-[#ffd731]"
+    }`;
 
   return (
-    <nav className="flex items-center gap-3 lg:gap-4 xl:gap-5 text-[11px] lg:text-xs font-black uppercase tracking-wider">
-      <Link
-        href="/katalog?cat=game-topup"
-        prefetch={true}
-        className={`whitespace-nowrap transition-colors ${
-          isGame
-            ? "text-[#fb4903] underline decoration-2 underline-offset-4"
-            : "text-carbon dark:text-gray-200 hover:text-[#fb4903] dark:hover:text-[#ffd731]"
-        }`}
-      >
-        Top Up Game
-      </Link>
-      <Link
-        href="/katalog?cat=akun-premium"
-        prefetch={true}
-        className={`whitespace-nowrap transition-colors ${
-          isAkun
-            ? "text-[#fb4903] underline decoration-2 underline-offset-4"
-            : "text-carbon dark:text-gray-200 hover:text-[#fb4903] dark:hover:text-[#ffd731]"
-        }`}
-      >
-        Akun Premium
-      </Link>
-      <Link
-        href="/katalog?cat=voucher-digital"
-        prefetch={true}
-        className={`whitespace-nowrap transition-colors ${
-          isVoucher
-            ? "text-[#fb4903] underline decoration-2 underline-offset-4"
-            : "text-carbon dark:text-gray-200 hover:text-[#fb4903] dark:hover:text-[#ffd731]"
-        }`}
-      >
-        Voucher Digital
-      </Link>
-      <Link
-        href="/katalog?cat=pulsa-ewallet"
-        prefetch={true}
-        className={`whitespace-nowrap transition-colors ${
-          isPulsa
-            ? "text-[#fb4903] underline decoration-2 underline-offset-4"
-            : "text-carbon dark:text-gray-200 hover:text-[#fb4903] dark:hover:text-[#ffd731]"
-        }`}
-      >
-        Pulsa & E-Wallet
+    <nav className="flex items-center gap-1.5 lg:gap-3 text-[11px] lg:text-xs font-black uppercase tracking-wider">
+      <Link href="/" prefetch={true} className={navItemClass(pathname === "/")}>
+        Beranda
       </Link>
       <Link
         href="/katalog"
         prefetch={true}
-        className={`whitespace-nowrap transition-colors ${
-          isSemua
-            ? "text-[#fb4903] underline decoration-2 underline-offset-4"
-            : "text-carbon dark:text-gray-200 hover:text-[#fb4903] dark:hover:text-[#ffd731]"
-        }`}
+        className={navItemClass(pathname === "/katalog")}
       >
-        Semua Katalog
+        Daftar Produk
       </Link>
       <Link
-        href="/bantuan"
+        href="/daftar-harga"
         prefetch={true}
-        className={`whitespace-nowrap transition-colors ${
-          isBantuan
-            ? "text-[#fb4903] underline decoration-2 underline-offset-4"
-            : "text-carbon dark:text-gray-200 hover:text-[#fb4903] dark:hover:text-[#ffd731]"
-        }`}
+        className={navItemClass(pathname === "/daftar-harga")}
       >
-        Bantuan & FAQ
+        Daftar Harga
       </Link>
+
+      {/* Dropdown Lainnya */}
+      <div className="relative" ref={dropdownRef}>
+        <button
+          type="button"
+          onClick={() => setOpenPath((prev) => (prev === pathname ? null : pathname))}
+          aria-expanded={moreOpen}
+          className={`inline-flex items-center gap-1 whitespace-nowrap px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+            moreOpen ||
+            pathname === "/bantuan" ||
+            pathname === "/kalkulator" ||
+            pathname === "/kebijakan"
+              ? "text-[#fb4903] dark:text-[#ffd731]"
+              : "text-carbon dark:text-gray-200 hover:text-[#fb4903] dark:hover:text-[#ffd731]"
+          }`}
+        >
+          <span>Lainnya</span>
+          <ChevronDown
+            className={`w-3.5 h-3.5 transition-transform duration-200 ${
+              moreOpen ? "rotate-180" : ""
+            }`}
+          />
+        </button>
+
+        {moreOpen && (
+          <div className="absolute right-0 top-full mt-2 w-52 bg-white dark:bg-[#1f1f2e] ink-border dark:border-[#38384a] rounded-2xl p-1.5 shadow-[4px_4px_0px_0px_#000000] z-50">
+            {MORE_LINKS.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setOpenPath(null)}
+                className="block px-3 py-2 rounded-xl text-[11px] font-bold text-carbon dark:text-gray-200 hover:bg-[#ffd731] hover:text-black dark:hover:bg-[#ffd731] dark:hover:text-black transition-colors"
+              >
+                {item.label}
+              </Link>
+            ))}
+          </div>
+        )}
+      </div>
     </nav>
   );
 }
@@ -110,16 +116,11 @@ export default function Navbar() {
           const prevScrollY = lastScrollYRef.current;
           const diff = currentScrollY - prevScrollY;
 
-          // Always visible when near the very top of the page
           if (currentScrollY < 60) {
             setIsVisible(true);
-          }
-          // Scrolled down past threshold -> hide navbar
-          else if (diff > 8 && currentScrollY > 120) {
+          } else if (diff > 8 && currentScrollY > 120) {
             setIsVisible(false);
-          }
-          // Scrolled up -> show navbar
-          else if (diff < -8) {
+          } else if (diff < -8) {
             setIsVisible(true);
           }
 
@@ -134,7 +135,6 @@ export default function Navbar() {
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  // Hide storefront navbar on admin dashboard & struk receipt page
   if (
     pathname?.startsWith("/admin") ||
     pathname?.startsWith("/struk") ||
@@ -156,29 +156,25 @@ export default function Navbar() {
 
       {/* 2. Top Navigation Bar */}
       <header className="bg-[#ffffff] dark:bg-[#181824] border-b border-[#000000] dark:border-[#38384a]">
-        <div className="flex justify-between items-center w-full px-4 sm:px-6 md:px-8 py-2 sm:py-2.5 max-w-6xl mx-auto gap-4">
-          
-          {/* Brand Logo - Responsive & sleek */}
+        <div className="flex justify-between items-center w-full px-4 sm:px-6 md:px-8 py-2 sm:py-2.5 max-w-6xl mx-auto gap-3">
+          {/* Brand Logo */}
           <div className="flex items-center shrink-0">
             <BrandLogo
               asLink
               href="/"
               size="md"
-              imgClassName="h-[42px] sm:h-[46px] md:h-[50px] w-auto object-contain transition-transform duration-200 group-hover:scale-105"
+              imgClassName="h-[40px] sm:h-[44px] md:h-[48px] w-auto object-contain transition-transform duration-200 group-hover:scale-105"
             />
           </div>
 
-          {/* Navigation Links with Suspense Boundary - Centered in middle */}
+          {/* Centered Desktop Nav */}
           <div className="hidden md:flex flex-1 items-center justify-center px-2">
             <Suspense
               fallback={
-                <nav className="flex items-center gap-3 lg:gap-4 xl:gap-5 text-[11px] lg:text-xs font-black uppercase tracking-wider text-carbon dark:text-gray-200">
-                  <Link href="/katalog?cat=game-topup">Top Up Game</Link>
-                  <Link href="/katalog?cat=akun-premium">Akun Premium</Link>
-                  <Link href="/katalog?cat=voucher-digital">Voucher Digital</Link>
-                  <Link href="/katalog?cat=pulsa-ewallet">Pulsa & E-Wallet</Link>
-                  <Link href="/katalog">Semua Katalog</Link>
-                  <Link href="/bantuan">Bantuan & FAQ</Link>
+                <nav className="flex items-center gap-3 text-xs font-black uppercase tracking-wider text-carbon dark:text-gray-200">
+                  <Link href="/">Beranda</Link>
+                  <Link href="/katalog">Daftar Produk</Link>
+                  <Link href="/daftar-harga">Daftar Harga</Link>
                 </nav>
               }
             >
@@ -186,19 +182,17 @@ export default function Navbar() {
             </Suspense>
           </div>
 
-          {/* Trailing Action: Theme Toggle & Track Order */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          {/* Trailing Actions: Theme Toggle & Track Order */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             <ThemeToggle size="md" />
 
-            <div className="hidden sm:flex items-center">
-              <Link
-                href="/cek-transaksi"
-                className="bg-carbon text-white text-[11px] lg:text-xs font-black uppercase px-3.5 py-1.5 sm:py-2 rounded-full ink-border hover:scale-[1.02] active:scale-[0.98] transition-transform flex items-center gap-1.5 shadow-[2px_2px_0px_0px_#ffd731] whitespace-nowrap"
-              >
-                <Truck className="w-3.5 h-3.5 shrink-0" />
-                <span>Lacak Pesanan</span>
-              </Link>
-            </div>
+            <Link
+              href="/cek-transaksi"
+              className="hidden md:flex bg-[#ffd731] text-black dark:bg-[#ffd731] dark:text-black text-[11px] lg:text-xs font-black uppercase px-3.5 py-1.5 sm:py-2 rounded-full ink-border hover:scale-[1.02] active:scale-[0.98] transition-transform items-center gap-1.5 shadow-[2px_2px_0px_0px_#000000] whitespace-nowrap"
+            >
+              <Truck className="w-3.5 h-3.5 shrink-0" />
+              <span>Lacak Pesanan</span>
+            </Link>
           </div>
         </div>
       </header>
