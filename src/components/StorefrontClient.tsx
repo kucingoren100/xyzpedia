@@ -1,23 +1,11 @@
 "use client";
 
 import { useState, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import ProductCard from "./ProductCard";
-import { isProductOutOfStock, sortProductsByAvailability } from "@/lib/stock";
+import { isProductOutOfStock } from "@/lib/stock";
 import { fuzzySearchProducts } from "@/lib/searchHelper";
-import Link from "next/link";
-import {
-  Gamepad2,
-  Tv,
-  Ticket,
-  Search,
-  Truck,
-  ArrowRight,
-  ShieldCheck,
-  CheckCircle2,
-  Clock,
-  Zap,
-  Smartphone,
-} from "lucide-react";
+import { Search, Truck } from "lucide-react";
 
 interface Category {
   id: string;
@@ -47,6 +35,7 @@ interface StorefrontClientProps {
 }
 
 export default function StorefrontClient({ categories, products }: StorefrontClientProps) {
+  const router = useRouter();
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [trackerInvoice, setTrackerInvoice] = useState("");
@@ -83,30 +72,10 @@ export default function StorefrontClient({ categories, products }: StorefrontCli
     });
   }, [products, selectedCategory, searchQuery, categories]);
 
-  const gameProducts = useMemo(
-    () =>
-      sortProductsByAvailability(
-        products.filter((p) => p.categorySlug === "game-topup")
-      ),
-    [products]
-  );
-
-  const subscriptionProducts = useMemo(
-    () =>
-      sortProductsByAvailability(
-        products.filter(
-          (p) =>
-            p.categorySlug === "akun-premium" ||
-            p.categorySlug === "voucher-digital"
-        )
-      ),
-    [products]
-  );
-
   const handleTrackerSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (trackerInvoice.trim()) {
-      window.location.href = `/cek-transaksi?q=${encodeURIComponent(trackerInvoice.trim())}`;
+      router.push(`/cek-transaksi?q=${encodeURIComponent(trackerInvoice.trim())}`);
     }
   };
 

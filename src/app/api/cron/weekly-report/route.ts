@@ -19,12 +19,15 @@ export async function GET(req: Request) {
       return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 });
     }
 
-    const oneWeekAgo = new Date();
-    oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
+    const oneWeekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
     const orders = await prisma.order.findMany({
       where: { createdAt: { gte: oneWeekAgo } },
-      include: { product: true },
+      select: {
+        status: true,
+        totalAmount: true,
+        productItem: { select: { supplierPrice: true, price: true } },
+      },
     });
 
     const successOrders = orders.filter(
@@ -32,12 +35,17 @@ export async function GET(req: Request) {
     );
 
     const totalOmset = successOrders.reduce((sum, o) => sum + o.totalAmount, 0);
-    const totalProfit = Math.round(totalOmset * 0.22);
+    const totalProfit = successOrders.reduce((sum, o) => {
+      const cost = o.productItem.supplierPrice || Math.round(o.productItem.price * 0.8);
+      return sum + Math.max(0, o.totalAmount - cost);
+    }, 0);
 
     const dateRangeStr = `${oneWeekAgo.toLocaleDateString("id-ID", {
+      timeZone: "Asia/Jakarta",
       day: "numeric",
       month: "short",
     })} - ${new Date().toLocaleDateString("id-ID", {
+      timeZone: "Asia/Jakarta",
       day: "numeric",
       month: "short",
       year: "numeric",
@@ -86,7 +94,8 @@ export async function GET(req: Request) {
         totalProfit,
       },
     });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Internal server error";
+    return NextResponse.json({ success: false, message }, { status: 500 });
   }
 }

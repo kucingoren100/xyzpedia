@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { OrderStatus } from "@/lib/orderStatus";
-import { startFulfillment } from "@/lib/orderFulfillment";
+import { OrderStatus, markOrderPaid } from "@/lib/orderStatus";
+import { startFulfillment, reconcileSupplierOrder } from "@/lib/orderFulfillment";
 import { QiosPayClient } from "@/lib/qiospay";
-import { markOrderPaid } from "@/lib/orderStatus";
 import { syncXavieraToDatabase } from "@/lib/xavieraSync";
 
 export const dynamic = "force-dynamic";
@@ -83,6 +82,24 @@ export async function GET(req: NextRequest) {
       results.reconciledStuckPaid++;
     }
 
+    // 2b. Reconcile PROCESSING orders older than 5 minutes with supplier
+    const fiveMinutesAgo = new Date(now.getTime() - 5 * 60 * 1000);
+    const stuckProcessing = await prisma.order.findMany({
+      where: {
+        status: OrderStatus.PROCESSING,
+        fulfillmentStartedAt: { lte: fiveMinutesAgo },
+      },
+      take: 10,
+      select: { invoiceNumber: true },
+    });
+
+    for (const order of stuckProcessing) {
+      const rec = await reconcileSupplierOrder(order.invoiceNumber);
+      if (rec && rec.status !== OrderStatus.PROCESSING) {
+        results.reconciledProcessing++;
+      }
+    }
+
     // 3. Keep Xaviera live stock synced in DB (selling prices preserved)
     await syncXavieraToDatabase({ updateSellingPrice: false }).catch((err) => {
       console.warn("[Cron Reconcile] Xaviera stock sync skipped:", err);
@@ -93,7 +110,7 @@ export async function GET(req: NextRequest) {
       timestamp: now.toISOString(),
       results,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Cron Reconcile] Error:", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

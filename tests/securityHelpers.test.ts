@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockCouponFindUnique = vi.fn();
 const mockOrderCount = vi.fn();
+const mockRateLimitFindUnique = vi.fn();
+const mockRateLimitUpsert = vi.fn();
+const mockRateLimitUpdate = vi.fn();
 
 vi.mock("../src/lib/prisma", () => ({
   prisma: {
@@ -11,11 +14,16 @@ vi.mock("../src/lib/prisma", () => ({
     order: {
       count: (...args: unknown[]) => mockOrderCount(...args),
     },
+    rateLimit: {
+      findUnique: (...args: unknown[]) => mockRateLimitFindUnique(...args),
+      upsert: (...args: unknown[]) => mockRateLimitUpsert(...args),
+      update: (...args: unknown[]) => mockRateLimitUpdate(...args),
+    },
   },
 }));
 
 import { validateCoupon } from "../src/lib/couponHelper";
-import { checkRateLimit } from "../src/lib/rateLimit";
+import { checkRateLimit, checkRateLimitDb } from "../src/lib/rateLimit";
 import { canAdminMutate, isOwnerRole } from "../src/lib/adminAuth";
 
 describe("Security Helpers: Mocked Coupon Validation, Quotas, Rate Limit & RBAC", () => {
@@ -147,5 +155,24 @@ describe("Security Helpers: Mocked Coupon Validation, Quotas, Rate Limit & RBAC"
 
     expect(isOwnerRole({ role: "ADMIN" })).toBe(false);
     expect(isOwnerRole({ role: "OWNER" })).toBe(true);
+  });
+
+  it("enforces DB-backed rate limiting across serverless instances", async () => {
+    const key = `db-rl-${Date.now()}`;
+    const future = new Date(Date.now() + 60_000);
+
+    // First call: no existing record -> upsert count 1
+    mockRateLimitFindUnique.mockResolvedValueOnce(null);
+    mockRateLimitUpsert.mockResolvedValueOnce({});
+    const r1 = await checkRateLimitDb(key, { intervalMs: 60_000, max: 2 });
+    expect(r1.success).toBe(true);
+    expect(r1.remaining).toBe(1);
+
+    // Second call: DB shows count already at max (2) -> blocked
+    mockRateLimitFindUnique.mockResolvedValueOnce({ key, count: 2, expiresAt: future });
+    const r2 = await checkRateLimitDb(key, { intervalMs: 60_000, max: 2 });
+    expect(r2.success).toBe(false);
+    expect(r2.remaining).toBe(0);
+    expect(mockRateLimitUpdate).not.toHaveBeenCalled();
   });
 });

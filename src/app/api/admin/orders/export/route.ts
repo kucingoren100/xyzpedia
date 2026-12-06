@@ -52,6 +52,7 @@ export async function GET(req: Request) {
     const orders = await prisma.order.findMany({
       where,
       orderBy: { createdAt: "desc" },
+      take: 5000,
       include: {
         product: {
           select: {
@@ -92,9 +93,13 @@ export async function GET(req: Request) {
       "Serial Number (SN) / Bukti",
     ];
 
-    const escapeCsv = (str: any) => {
+    const escapeCsv = (str: unknown) => {
       if (str === null || str === undefined) return '""';
-      const s = String(str).replace(/"/g, '""');
+      let raw = String(str);
+      if (/^[=+\-@\t\r]/.test(raw)) {
+        raw = `'${raw}`;
+      }
+      const s = raw.replace(/"/g, '""');
       return `"${s}"`;
     };
 

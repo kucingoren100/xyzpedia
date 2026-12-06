@@ -379,8 +379,11 @@ export async function reconcileSupplierOrder(orderIdOrInvoice: string) {
       );
 
       if (digiRes.status === "SUCCESS") {
-        const updated = await prisma.order.update({
-          where: { id: order.id },
+        const claimed = await prisma.order.updateMany({
+          where: {
+            id: order.id,
+            status: { in: [OrderStatus.PAID, OrderStatus.PROCESSING] },
+          },
           data: {
             status: OrderStatus.SUCCESS,
             fulfilledAt: new Date(),
@@ -388,25 +391,46 @@ export async function reconcileSupplierOrder(orderIdOrInvoice: string) {
             supplierStatus: "SUCCESS",
             notes: `Digiflazz Ref: ${digiRes.refId} | Status: Sukses | SN: ${digiRes.sn || "Selesai"}`,
           },
-          include: { product: true, productItem: true },
         });
 
-        await dispatchSuccess(updated, digiRes.sn, digiRes.refId);
-        return updated;
-      } else if (digiRes.status === "FAILED") {
-        const updated = await prisma.order.update({
+        if (claimed.count === 1) {
+          const updated = await prisma.order.findUniqueOrThrow({
+            where: { id: order.id },
+            include: { product: true, productItem: true },
+          });
+          await dispatchSuccess(updated, digiRes.sn, digiRes.refId);
+          return updated;
+        }
+        return await prisma.order.findUnique({
           where: { id: order.id },
+          include: { product: true, productItem: true },
+        });
+      } else if (digiRes.status === "FAILED") {
+        const claimed = await prisma.order.updateMany({
+          where: {
+            id: order.id,
+            status: { in: [OrderStatus.PAID, OrderStatus.PROCESSING] },
+          },
           data: {
             status: OrderStatus.FAILED,
             supplierStatus: "FAILED",
             fulfillmentError: digiRes.message || "Supplier transaction failed",
             notes: `Digiflazz Ref: ${digiRes.refId} | Status: Gagal (${digiRes.message || "-"})`,
           },
-          include: { product: true, productItem: true },
         });
 
-        await dispatchFailed(updated, digiRes.message || "Digiflazz failed");
-        return updated;
+        if (claimed.count === 1) {
+          const updated = await prisma.order.findUniqueOrThrow({
+            where: { id: order.id },
+            include: { product: true, productItem: true },
+          });
+          await dispatchFailed(updated, digiRes.message || "Digiflazz failed");
+          return updated;
+        }
+        return await prisma.order.findUnique({
+          where: { id: order.id },
+          include: { product: true, productItem: true },
+        });
       }
     }
 

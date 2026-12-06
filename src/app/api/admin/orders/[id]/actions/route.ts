@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession, canAdminMutate, isOwnerRole } from "@/lib/adminAuth";
 import { startFulfillment } from "@/lib/orderFulfillment";
+import { canTransition } from "@/lib/orderStatus";
 import { logAuditEvent } from "@/lib/audit";
 import { dispatchNotificationEvent } from "@/lib/notifications";
 
@@ -33,7 +34,7 @@ export async function POST(
 
     // 1. ACTION: RETRY FULFILLMENT
     if (action === "retry") {
-      if (order.status !== "FAILED" && order.status !== "PAID") {
+      if (order.status !== "PAID" && !canTransition(order.status, "PROCESSING")) {
         return NextResponse.json({
           success: false,
           message: `Tidak dapat mengirim ulang pesanan dengan status ${order.status}. Hanya status FAILED atau PAID yang dapat di-retry.`,
@@ -67,10 +68,20 @@ export async function POST(
 
     // 2. ACTION: COMPLETE MANUAL
     if (action === "complete_manual") {
-      if (!isOwnerRole(session) && order.status === "PENDING") {
+      const canComplete =
+        canTransition(order.status, "SUCCESS") ||
+        (order.status === "PENDING" && isOwnerRole(session));
+
+      if (!canComplete) {
         return NextResponse.json(
-          { success: false, message: "Hanya OWNER yang dapat menyelesaikan manual pesanan yang belum terbayar." },
-          { status: 403 }
+          {
+            success: false,
+            message:
+              order.status === "PENDING"
+                ? "Hanya OWNER yang dapat menyelesaikan manual pesanan yang belum terbayar."
+                : `Pesanan berstatus ${order.status} tidak dapat diselesaikan manual.`,
+          },
+          { status: order.status === "PENDING" ? 403 : 400 }
         );
       }
       const serialNumber = sn?.trim() || `MANUAL-${Date.now()}`;
@@ -78,6 +89,7 @@ export async function POST(
         where: { id: order.id },
         data: {
           status: "SUCCESS",
+          paidAt: order.paidAt || new Date(),
           fulfilledAt: new Date(),
           sn: serialNumber,
           notes: notes ? String(notes).slice(0, 300) : order.notes,

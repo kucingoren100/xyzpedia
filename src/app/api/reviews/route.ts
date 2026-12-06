@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
+import { checkRateLimitDb, getClientIp } from "@/lib/rateLimit";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -96,7 +96,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const clientIp = getClientIp(req);
-    const rl = checkRateLimit(`submit-review:${clientIp}`, {
+    const rl = await checkRateLimitDb(`submit-review:${clientIp}`, {
       intervalMs: 60_000,
       max: 10,
     });

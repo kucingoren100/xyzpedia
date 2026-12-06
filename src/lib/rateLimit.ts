@@ -1,3 +1,5 @@
+import { prisma } from "./prisma";
+
 interface RateLimitRecord {
   count: number;
   resetAt: number;
@@ -66,6 +68,62 @@ export function checkRateLimit(
     remaining: options.max - existing.count,
     resetAt: existing.resetAt,
   };
+}
+
+/**
+ * Serverless-safe rate limiter backed by PostgreSQL RateLimit table,
+ * falling back to in-memory checkRateLimit if DB is unreachable.
+ */
+export async function checkRateLimitDb(
+  key: string,
+  options: RateLimitOptions = { intervalMs: 60_000, max: 30 }
+): Promise<{ success: boolean; limit: number; remaining: number; resetAt: number }> {
+  const local = checkRateLimit(key, options);
+  if (!local.success) return local;
+
+  const now = new Date();
+  const nextExpiry = new Date(now.getTime() + options.intervalMs);
+
+  try {
+    const existing = await prisma.rateLimit.findUnique({ where: { key } });
+
+    if (!existing || existing.expiresAt <= now) {
+      await prisma.rateLimit.upsert({
+        where: { key },
+        create: { key, count: 1, expiresAt: nextExpiry },
+        update: { count: 1, expiresAt: nextExpiry },
+      });
+      return {
+        success: true,
+        limit: options.max,
+        remaining: Math.max(0, options.max - 1),
+        resetAt: nextExpiry.getTime(),
+      };
+    }
+
+    if (existing.count >= options.max) {
+      return {
+        success: false,
+        limit: options.max,
+        remaining: 0,
+        resetAt: existing.expiresAt.getTime(),
+      };
+    }
+
+    const updated = await prisma.rateLimit.update({
+      where: { key },
+      data: { count: { increment: 1 } },
+    });
+
+    return {
+      success: true,
+      limit: options.max,
+      remaining: Math.max(0, options.max - updated.count),
+      resetAt: existing.expiresAt.getTime(),
+    };
+  } catch {
+    return local;
+  }
 }
 
 /**

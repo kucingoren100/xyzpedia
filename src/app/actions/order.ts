@@ -7,7 +7,7 @@ import { after } from "next/server";
 import { QiosPayClient } from "@/lib/qiospay";
 import { dispatchNotificationEvent } from "@/lib/notifications";
 import { getWebCondition, checkIsCategoryUnderMaintenance } from "@/lib/webCondition";
-import { checkRateLimit, getClientIpFromHeaders } from "@/lib/rateLimit";
+import { checkRateLimit, checkRateLimitDb, getClientIpFromHeaders } from "@/lib/rateLimit";
 import { z } from "zod";
 
 const createOrderSchema = z.object({
@@ -56,10 +56,10 @@ export interface CreateOrderInput {
 
 export async function createOrder(data: CreateOrderInput) {
   try {
-    // Rate limit check: max 15 orders/minute per IP
+    // Rate limit check: max 15 orders/minute per IP (DB-backed across serverless instances)
     const reqHeaders = await headers();
     const clientIp = getClientIpFromHeaders(reqHeaders);
-    const rl = checkRateLimit(`order-create:${clientIp}`, {
+    const rl = await checkRateLimitDb(`order-create:${clientIp}`, {
       intervalMs: 60_000,
       max: 15,
     });
@@ -150,6 +150,27 @@ export async function createOrder(data: CreateOrderInput) {
           success: false,
           error: `Stok varian "${item.name}" di supplier sedang habis. Silakan pilih varian lain atau cek beberapa saat lagi.`,
         };
+      }
+    }
+
+    // Prevent overselling manual AccountStock vault items during concurrent checkouts
+    if (!isXaviera && !isDigiflazz) {
+      const unusedStockCount = await prisma.accountStock.count({
+        where: { productItemId: item.id, isUsed: false },
+      });
+      if (unusedStockCount > 0) {
+        const activeManualOrders = await prisma.order.count({
+          where: {
+            productItemId: item.id,
+            status: { in: ["PENDING", "PAID", "PROCESSING"] },
+          },
+        });
+        if (activeManualOrders >= unusedStockCount) {
+          return {
+            success: false,
+            error: `Stok varian "${item.name}" sedang dipesan pembeli lain. Silakan coba beberapa menit lagi.`,
+          };
+        }
       }
     }
 

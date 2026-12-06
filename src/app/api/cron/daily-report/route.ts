@@ -19,12 +19,20 @@ export async function GET(req: Request) {
       return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 });
     }
 
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
+    // Compute start of today in WIB (Asia/Jakarta, UTC+7)
+    const wibOffsetMs = 7 * 60 * 60 * 1000;
+    const nowWib = new Date(Date.now() + wibOffsetMs);
+    const startOfDay = new Date(
+      Date.UTC(nowWib.getUTCFullYear(), nowWib.getUTCMonth(), nowWib.getUTCDate()) - wibOffsetMs
+    );
 
     const orders = await prisma.order.findMany({
       where: { createdAt: { gte: startOfDay } },
-      include: { product: true },
+      select: {
+        status: true,
+        totalAmount: true,
+        productItem: { select: { supplierPrice: true, price: true } },
+      },
     });
 
     const successOrders = orders.filter(
@@ -32,9 +40,13 @@ export async function GET(req: Request) {
     );
 
     const totalOmset = successOrders.reduce((sum, o) => sum + o.totalAmount, 0);
-    const totalProfit = Math.round(totalOmset * 0.2);
+    const totalProfit = successOrders.reduce((sum, o) => {
+      const cost = o.productItem.supplierPrice || Math.round(o.productItem.price * 0.8);
+      return sum + Math.max(0, o.totalAmount - cost);
+    }, 0);
 
     const dateStr = new Date().toLocaleDateString("id-ID", {
+      timeZone: "Asia/Jakarta",
       weekday: "long",
       day: "numeric",
       month: "long",
@@ -82,7 +94,8 @@ export async function GET(req: Request) {
         totalProfit,
       },
     });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Internal server error";
+    return NextResponse.json({ success: false, message }, { status: 500 });
   }
 }

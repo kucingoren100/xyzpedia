@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
+import { checkRateLimit, checkRateLimitDb, getClientIp } from "@/lib/rateLimit";
 import { z } from "zod";
 
 const warrantyClaimSchema = z.object({
@@ -19,7 +19,7 @@ const warrantyClaimSchema = z.object({
 export async function POST(request: Request) {
   try {
     const clientIp = getClientIp(request);
-    const rl = checkRateLimit(`warranty-claim:${clientIp}`, {
+    const rl = await checkRateLimitDb(`warranty-claim:${clientIp}`, {
       intervalMs: 60 * 1000,
       max: 5,
     });
