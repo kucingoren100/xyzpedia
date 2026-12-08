@@ -30,6 +30,8 @@ export const XAVIERA_PRODUCT_MAP: Record<string, string> = {
   bstation: "p_21e5b1a23b6f8fa5",
   "wink-premium": "p_a893640a2707c2e8",
   wetv: "p_79025547fd58dd84",
+  vidio: "p_a6b1e64d5f8ffbeb",
+  disney: "p_2fe316a6b642aeb3",
 };
 
 // Memory cache for Xaviera balance & products (60s TTL)

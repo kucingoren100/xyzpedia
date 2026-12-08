@@ -98,7 +98,7 @@ export async function syncXavieraToDatabase(
     }
   }
 
-  // Fetch all premium account products & items from DB
+  // Fetch all premium account products & items (including unused AccountStock counts) from DB
   const [dbProducts, dbItems] = await Promise.all([
     prisma.product.findMany({
       where: { categorySlug: "akun-premium" },
@@ -118,6 +118,11 @@ export async function syncXavieraToDatabase(
             slug: true,
           },
         },
+        _count: {
+          select: {
+            accountStocks: { where: { isUsed: false } },
+          },
+        },
       },
     }),
   ]);
@@ -132,6 +137,41 @@ export async function syncXavieraToDatabase(
     dbProducts.map((p) => [p.name.toLowerCase().replace(/[^a-z0-9]/g, ""), p])
   );
   const existingSkuSet = new Set(dbItems.map((it) => it.sku.replace(/^XAV-/, "").trim()));
+
+  // Build Xaviera variants lookup per matched DB product slug (for migrating legacy non-XAV SKUs like Vidio/Disney)
+  const normalizeVariantName = (raw: string) =>
+    raw
+      .toLowerCase()
+      .replace(/\[.*?\]/g, "")
+      .replace(/private/g, "privat")
+      .replace(/antilimit/g, "antilmit")
+      .replace(/[^a-z0-9]/g, "");
+
+  const xavVariantsByDbProductId = new Map<string, Array<{ id: string; name: string; price: number; stock: number }>>();
+  for (const prod of xavProducts) {
+    const mappedSlug = idToSlug.get(prod.id);
+    const normName = String(prod.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const targetDbProduct =
+      (mappedSlug ? dbProductBySlug.get(mappedSlug) : undefined) ||
+      dbProductByName.get(normName);
+    if (!targetDbProduct) continue;
+
+    const variants =
+      prod.hasVariants && Array.isArray(prod.variants) && prod.variants.length > 0
+        ? prod.variants
+        : typeof prod.price === "number"
+        ? [{ id: prod.id, name: prod.name, price: prod.price, stock: prod.stock ?? 0 }]
+        : [];
+    xavVariantsByDbProductId.set(
+      targetDbProduct.id,
+      variants.map((v: any) => ({
+        id: v.id,
+        name: String(v.name || prod.name),
+        price: typeof v.price === "number" ? v.price : 0,
+        stock: typeof v.stock === "number" ? v.stock : 0,
+      }))
+    );
+  }
 
   let syncedCount = 0;
   let createdCount = 0;
@@ -152,61 +192,87 @@ export async function syncXavieraToDatabase(
   }> = [];
 
   for (const it of dbItems) {
-    // Only skip genuine manual/custom items (never skip XAV- SKUs even if supplier defaulted to MANUAL)
     const isXavSku = Boolean(it.sku?.startsWith("XAV-"));
-    const isExplicitManual =
-      !isXavSku &&
-      (it.supplier === "MANUAL" ||
-        it.sku?.startsWith("MANUAL-") ||
-        it.sku?.startsWith("CUSTOM-"));
+    const rawSku = it.sku ? it.sku.replace(/^XAV-/, "").trim() : "";
+    let xav = xavItemMap.get(rawSku) || xavItemMap.get(it.sku);
+    let migratedSku: string | undefined;
 
-    if (isExplicitManual) {
-      skippedManualCount++;
+    // For legacy non-XAV items without vault AccountStock (e.g. Vidio, Disney+), match by product + variant name
+    if (!xav && !isXavSku && (it._count?.accountStocks ?? 0) === 0) {
+      const prodVariants = xavVariantsByDbProductId.get(it.product.id);
+      if (prodVariants) {
+        const normItemName = normalizeVariantName(it.name);
+        const matched = prodVariants.find((v) => normalizeVariantName(v.name) === normItemName);
+        if (matched && !existingSkuSet.has(matched.id)) {
+          xav = { ...matched, parentName: it.product.name };
+          migratedSku = `XAV-${matched.id}`;
+          existingSkuSet.add(matched.id);
+        }
+      }
+    }
+
+    if (!xav) {
+      if (isXavSku || it.supplier === "XAVIERA") {
+        // Variant removed/unavailable on Xaviera -> auto mark OUT_OF_STOCK
+        if (it.stockStatus !== "OUT_OF_STOCK") {
+          pendingUpdates.push(
+            prisma.productItem.update({
+              where: { id: it.id },
+              data: { stockStatus: "OUT_OF_STOCK" },
+            })
+          );
+          updatedToOutOfStock++;
+          updatedProductsSet.add(it.product.name);
+        }
+      } else if (it.supplier === "MANUAL" || it.sku?.startsWith("MANUAL-") || it.sku?.startsWith("CUSTOM-")) {
+        skippedManualCount++;
+      }
       continue;
     }
 
-    const rawSku = it.sku ? it.sku.replace(/^XAV-/, "").trim() : "";
-    const xav = xavItemMap.get(rawSku) || xavItemMap.get(it.sku);
+    const newSupplierPrice = xav.price;
+    const isAvailable = xav.stock > 0;
+    const newStockStatus = isAvailable ? "AVAILABLE" : "OUT_OF_STOCK";
+    const newName = xav.name ? xav.name.trim() : it.name;
+    const supplierPriceChanged = newSupplierPrice > 0 && newSupplierPrice !== (it.supplierPrice || 0);
+    const marginBroken = newSupplierPrice > 0 && it.price <= newSupplierPrice;
 
-    if (xav) {
-      const newSupplierPrice = xav.price;
-      const isAvailable = xav.stock > 0;
-      const newStockStatus = isAvailable ? "AVAILABLE" : "OUT_OF_STOCK";
+    const updateData: any = {};
+    if (migratedSku) updateData.sku = migratedSku;
+    if (it.supplier !== "XAVIERA") updateData.supplier = "XAVIERA";
+    if (newName && newName !== it.name) updateData.name = newName;
+    if (newSupplierPrice !== (it.supplierPrice || 0)) updateData.supplierPrice = newSupplierPrice;
+    if (newStockStatus !== it.stockStatus) updateData.stockStatus = newStockStatus;
 
-      const updateData: any = {
-        supplierPrice: newSupplierPrice,
-        supplier: "XAVIERA",
-        stockStatus: newStockStatus,
-      };
+    if (isAvailable && it.stockStatus !== "AVAILABLE") {
+      updatedToAvailable++;
+    } else if (!isAvailable && it.stockStatus === "AVAILABLE") {
+      updatedToOutOfStock++;
+    }
 
-      if (isAvailable && it.stockStatus !== "AVAILABLE") {
-        updatedToAvailable++;
-      } else if (!isAvailable && it.stockStatus === "AVAILABLE") {
-        updatedToOutOfStock++;
-      }
-
-      if (shouldUpdateSellingPrice && newSupplierPrice > 0) {
-        const calculatedPrice = calculateXavieraSellingPrice(newSupplierPrice, markup);
-        // Only update selling price if higher than supplier price or currently 0
-        if (calculatedPrice > newSupplierPrice) {
-          updateData.price = calculatedPrice;
-          if (it.originalPrice && it.originalPrice <= calculatedPrice) {
-            updateData.originalPrice = Math.round(calculatedPrice * 1.15);
-            updateData.discountPercent = 13;
-          }
+    // Auto-update selling price when explicitly requested OR when Xaviera changes supplier price / margin breaks
+    if ((shouldUpdateSellingPrice || supplierPriceChanged || marginBroken) && newSupplierPrice > 0) {
+      const calculatedPrice = calculateXavieraSellingPrice(newSupplierPrice, markup);
+      if (calculatedPrice > newSupplierPrice && calculatedPrice !== it.price) {
+        updateData.price = calculatedPrice;
+        if (it.originalPrice && it.originalPrice <= calculatedPrice) {
+          updateData.originalPrice = Math.round(calculatedPrice * 1.15);
+          updateData.discountPercent = 13;
         }
       }
+    }
 
+    if (Object.keys(updateData).length > 0) {
       pendingUpdates.push(
         prisma.productItem.update({
           where: { id: it.id },
           data: updateData,
         })
       );
-
-      syncedCount++;
       updatedProductsSet.add(it.product.name);
     }
+
+    syncedCount++;
   }
 
   // Auto-add new variants from Xaviera API for matched products in DB
