@@ -7,7 +7,7 @@ import { syncXavieraToDatabase } from "@/lib/xavieraSync";
 export const dynamic = "force-dynamic";
 
 let lastAutoXavieraSyncAt = 0;
-const AUTO_SYNC_TTL_MS = 5 * 60 * 1000;
+const AUTO_SYNC_TTL_MS = 30 * 1000;
 
 export async function GET(req: Request) {
   try {

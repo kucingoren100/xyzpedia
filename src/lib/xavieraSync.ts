@@ -1,5 +1,5 @@
 import { prisma } from "./prisma";
-import { XavieraClient } from "./xaviera";
+import { XavieraClient, XAVIERA_PRODUCT_MAP } from "./xaviera";
 
 export interface SyncXavieraOptions {
   markupPercent?: number;
@@ -10,6 +10,7 @@ export interface SyncXavieraResult {
   success: boolean;
   totalXavieraProducts: number;
   syncedCount: number;
+  createdCount: number;
   updatedToOutOfStock: number;
   updatedToAvailable: number;
   skippedManualCount: number;
@@ -47,6 +48,7 @@ export async function syncXavieraToDatabase(
       success: false,
       totalXavieraProducts: 0,
       syncedCount: 0,
+      createdCount: 0,
       updatedToOutOfStock: 0,
       updatedToAvailable: 0,
       skippedManualCount: 0,
@@ -96,37 +98,67 @@ export async function syncXavieraToDatabase(
     }
   }
 
-  // Fetch all premium account items from DB
-  const dbItems = await prisma.productItem.findMany({
-    where: {
-      product: {
-        categorySlug: "akun-premium",
-      },
-    },
-    include: {
-      product: {
-        select: {
-          id: true,
-          name: true,
-          slug: true,
+  // Fetch all premium account products & items from DB
+  const [dbProducts, dbItems] = await Promise.all([
+    prisma.product.findMany({
+      where: { categorySlug: "akun-premium" },
+      select: { id: true, name: true, slug: true },
+    }),
+    prisma.productItem.findMany({
+      where: {
+        product: {
+          categorySlug: "akun-premium",
         },
       },
-    },
-  });
+      include: {
+        product: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+          },
+        },
+      },
+    }),
+  ]);
+
+  // Reverse map Xaviera productId -> DB Product
+  const idToSlug = new Map<string, string>();
+  for (const [slug, xavProdId] of Object.entries(XAVIERA_PRODUCT_MAP)) {
+    idToSlug.set(xavProdId, slug);
+  }
+  const dbProductBySlug = new Map(dbProducts.map((p) => [p.slug.toLowerCase(), p]));
+  const dbProductByName = new Map(
+    dbProducts.map((p) => [p.name.toLowerCase().replace(/[^a-z0-9]/g, ""), p])
+  );
+  const existingSkuSet = new Set(dbItems.map((it) => it.sku.replace(/^XAV-/, "").trim()));
 
   let syncedCount = 0;
+  let createdCount = 0;
   let updatedToOutOfStock = 0;
   let updatedToAvailable = 0;
   let skippedManualCount = 0;
   const updatedProductsSet = new Set<string>();
   const pendingUpdates: Array<ReturnType<typeof prisma.productItem.update>> = [];
+  const pendingCreates: Array<{
+    productId: string;
+    sku: string;
+    name: string;
+    price: number;
+    supplierPrice: number;
+    stockStatus: string;
+    supplier: string;
+    order: number;
+  }> = [];
 
   for (const it of dbItems) {
-    // Skip purely manual items with vault / custom inventory
+    // Only skip genuine manual/custom items (never skip XAV- SKUs even if supplier defaulted to MANUAL)
+    const isXavSku = Boolean(it.sku?.startsWith("XAV-"));
     const isExplicitManual =
-      it.supplier === "MANUAL" ||
-      it.sku?.startsWith("MANUAL-") ||
-      it.sku?.startsWith("CUSTOM-");
+      !isXavSku &&
+      (it.supplier === "MANUAL" ||
+        it.sku?.startsWith("MANUAL-") ||
+        it.sku?.startsWith("CUSTOM-"));
 
     if (isExplicitManual) {
       skippedManualCount++;
@@ -177,6 +209,54 @@ export async function syncXavieraToDatabase(
     }
   }
 
+  // Auto-add new variants from Xaviera API for matched products in DB
+  for (const prod of xavProducts) {
+    const mappedSlug = idToSlug.get(prod.id);
+    const normName = String(prod.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const targetDbProduct =
+      (mappedSlug ? dbProductBySlug.get(mappedSlug) : undefined) ||
+      dbProductByName.get(normName);
+
+    if (!targetDbProduct) continue;
+
+    const variants =
+      prod.hasVariants && Array.isArray(prod.variants) && prod.variants.length > 0
+        ? prod.variants
+        : typeof prod.price === "number"
+        ? [{ id: prod.id, name: prod.name, price: prod.price, stock: prod.stock ?? 0 }]
+        : [];
+
+    variants.forEach((v: any, idx: number) => {
+      if (!v?.id || existingSkuSet.has(v.id)) return;
+      const supplierPrice = typeof v.price === "number" ? v.price : 0;
+      if (supplierPrice <= 0) return;
+      const sellingPrice = calculateXavieraSellingPrice(supplierPrice, markup);
+      const isAvailable = Number(v.stock ?? 0) > 0;
+      pendingCreates.push({
+        productId: targetDbProduct.id,
+        sku: `XAV-${v.id}`,
+        name: String(v.name || prod.name).trim(),
+        price: sellingPrice,
+        supplierPrice,
+        stockStatus: isAvailable ? "AVAILABLE" : "OUT_OF_STOCK",
+        supplier: "XAVIERA",
+        order: 100 + idx,
+      });
+      existingSkuSet.add(v.id);
+      if (isAvailable) updatedToAvailable++;
+      else updatedToOutOfStock++;
+      updatedProductsSet.add(targetDbProduct.name);
+    });
+  }
+
+  if (pendingCreates.length > 0) {
+    await prisma.productItem.createMany({
+      data: pendingCreates,
+      skipDuplicates: true,
+    });
+    createdCount = pendingCreates.length;
+  }
+
   // Execute updates in batches of 25 to avoid N+1 round-trips over serverless DB connections
   const BATCH_SIZE = 25;
   for (let i = 0; i < pendingUpdates.length; i += BATCH_SIZE) {
@@ -187,10 +267,11 @@ export async function syncXavieraToDatabase(
     success: true,
     totalXavieraProducts: xavProducts.length,
     syncedCount,
+    createdCount,
     updatedToOutOfStock,
     updatedToAvailable,
     skippedManualCount,
     updatedProducts: Array.from(updatedProductsSet),
-    message: `Berhasil menyinkronkan ${syncedCount} varian akun premium dari Xaviera Store (${updatedToAvailable} tersedia, ${updatedToOutOfStock} stok habis, ${skippedManualCount} manual dilewati).`,
+    message: `Berhasil menyinkronkan ${syncedCount} varian (${createdCount} varian baru ditambahkan, ${updatedToAvailable} tersedia, ${updatedToOutOfStock} stok habis, ${skippedManualCount} manual dilewati).`,
   };
 }
