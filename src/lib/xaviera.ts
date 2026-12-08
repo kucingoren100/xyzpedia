@@ -37,7 +37,7 @@ export const XAVIERA_PRODUCT_MAP: Record<string, string> = {
 // Memory cache for Xaviera balance & products (60s TTL)
 let cachedXavieraBalance: { saldo: number; timestamp: number } | null = null;
 let cachedXavieraProducts: { products: any[]; timestamp: number } | null = null;
-const XAVIERA_BALANCE_CACHE_TTL = 60 * 1000;
+const XAVIERA_BALANCE_CACHE_TTL = 30 * 1000;
 
 export function updateXavieraBalanceCache(saldo: number) {
   cachedXavieraBalance = { saldo, timestamp: Date.now() };

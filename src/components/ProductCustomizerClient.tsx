@@ -45,6 +45,7 @@ interface ProductItem {
   discountPercent: number | null;
   bonusText: string | null;
   stockStatus: string;
+  liveStock?: number | null;
 }
 
 interface Product {
@@ -802,11 +803,21 @@ export default function ProductCustomizerClient({
                         ) : null}
                       </div>
 
-                      {!isAvailable && (
+                      {!isAvailable ? (
                         <div className="w-full text-center py-1 px-1.5 rounded-lg ink-border dark:border-[#5c1d28] bg-[#fee2e2] dark:bg-[#3d141a] text-[#991b1b] dark:text-[#fca5a5] text-[9px] font-black uppercase tracking-tight shadow-[0.5px_0.5px_0px_#000000]">
                           {outOfStockBadge}
                         </div>
-                      )}
+                      ) : typeof item.liveStock === "number" ? (
+                        <div
+                          className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md inline-block ${
+                            isSelected
+                              ? "bg-black/15 text-black"
+                              : "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                          }`}
+                        >
+                          Stok: {item.liveStock.toLocaleString("id-ID")}
+                        </div>
+                      ) : null}
                     </div>
                   </button>
                 );

@@ -11,6 +11,7 @@ export interface SyncXavieraResult {
   totalXavieraProducts: number;
   syncedCount: number;
   createdCount: number;
+  deletedCount: number;
   updatedToOutOfStock: number;
   updatedToAvailable: number;
   skippedManualCount: number;
@@ -49,6 +50,7 @@ export async function syncXavieraToDatabase(
       totalXavieraProducts: 0,
       syncedCount: 0,
       createdCount: 0,
+      deletedCount: 0,
       updatedToOutOfStock: 0,
       updatedToAvailable: 0,
       skippedManualCount: 0,
@@ -121,6 +123,7 @@ export async function syncXavieraToDatabase(
         _count: {
           select: {
             accountStocks: { where: { isUsed: false } },
+            orders: true,
           },
         },
       },
@@ -175,11 +178,13 @@ export async function syncXavieraToDatabase(
 
   let syncedCount = 0;
   let createdCount = 0;
+  let deletedCount = 0;
   let updatedToOutOfStock = 0;
   let updatedToAvailable = 0;
   let skippedManualCount = 0;
   const updatedProductsSet = new Set<string>();
   const pendingUpdates: Array<ReturnType<typeof prisma.productItem.update>> = [];
+  const pendingDeletes: string[] = [];
   const pendingCreates: Array<{
     productId: string;
     sku: string;
@@ -213,8 +218,13 @@ export async function syncXavieraToDatabase(
 
     if (!xav) {
       if (isXavSku || it.supplier === "XAVIERA") {
-        // Variant removed/unavailable on Xaviera -> auto mark OUT_OF_STOCK
-        if (it.stockStatus !== "OUT_OF_STOCK") {
+        // Variant removed from Xaviera: delete if it has no order/vault history, else mark OUT_OF_STOCK
+        const hasOrders = (it._count?.orders ?? 0) > 0;
+        const hasVaultStock = (it._count?.accountStocks ?? 0) > 0;
+        if (!hasOrders && !hasVaultStock) {
+          pendingDeletes.push(it.id);
+          updatedProductsSet.add(it.product.name);
+        } else if (it.stockStatus !== "OUT_OF_STOCK") {
           pendingUpdates.push(
             prisma.productItem.update({
               where: { id: it.id },
@@ -323,6 +333,13 @@ export async function syncXavieraToDatabase(
     createdCount = pendingCreates.length;
   }
 
+  if (pendingDeletes.length > 0) {
+    const delRes = await prisma.productItem.deleteMany({
+      where: { id: { in: pendingDeletes } },
+    });
+    deletedCount = delRes.count;
+  }
+
   // Execute updates in batches of 25 to avoid N+1 round-trips over serverless DB connections
   const BATCH_SIZE = 25;
   for (let i = 0; i < pendingUpdates.length; i += BATCH_SIZE) {
@@ -334,10 +351,11 @@ export async function syncXavieraToDatabase(
     totalXavieraProducts: xavProducts.length,
     syncedCount,
     createdCount,
+    deletedCount,
     updatedToOutOfStock,
     updatedToAvailable,
     skippedManualCount,
     updatedProducts: Array.from(updatedProductsSet),
-    message: `Berhasil menyinkronkan ${syncedCount} varian (${createdCount} varian baru ditambahkan, ${updatedToAvailable} tersedia, ${updatedToOutOfStock} stok habis, ${skippedManualCount} manual dilewati).`,
+    message: `Berhasil menyinkronkan ${syncedCount} varian (${createdCount} baru, ${deletedCount} dihapus, ${updatedToAvailable} tersedia, ${updatedToOutOfStock} stok habis, ${skippedManualCount} manual dilewati).`,
   };
 }

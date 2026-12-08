@@ -13,7 +13,7 @@ import { getWebCondition } from "@/lib/webCondition";
 import { getDigiflazzBalanceCached } from "@/lib/digiflazz";
 import { getXavieraBalanceCached, getXavieraProductsCached, getXavieraLiveVariantStock } from "@/lib/xaviera";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
 
 interface ProductPageProps {
   params: Promise<{ slug: string }>;
@@ -148,12 +148,14 @@ export default async function ProductPage({ params }: ProductPageProps) {
       }
     }
 
+    let liveStock: number | null = null;
     if (isXavieraItem && xavieraProducts !== null) {
-      const liveStock = getXavieraLiveVariantStock(xavieraProducts, item.sku);
+      liveStock = getXavieraLiveVariantStock(xavieraProducts, item.sku);
       if (liveStock !== null && liveStock <= 0) {
         return {
           ...item,
           stockStatus: "OUT_OF_STOCK",
+          liveStock: 0,
         };
       }
     }
@@ -167,6 +169,7 @@ export default async function ProductPage({ params }: ProductPageProps) {
       originalPrice: item.originalPrice,
       discountPercent: item.discountPercent,
       stockStatus: item.stockStatus,
+      liveStock,
       bonusText: item.bonusText,
       order: item.order,
       createdAt: item.createdAt,
