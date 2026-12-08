@@ -347,10 +347,12 @@ export async function getOrderDetails(invoiceNumber: string) {
       // Only send QRIS string when order is pending
       qrisString: order.status === "PENDING" ? order.qrisString : null,
       paidAt: order.paidAt,
+      fulfilledAt: order.fulfilledAt || null,
       createdAt: order.createdAt,
       product: order.product,
       productItem: order.productItem,
       sn: (order as any).sn || null,
+      supplierRef: (order as any).supplierRef || null,
       supplierStatus: (order as any).supplierStatus || null,
       notes: null as string | null, // Sanitized: internal notes stripped from public client
     };
@@ -379,7 +381,9 @@ export async function checkPaymentStatus(invoiceNumber: string) {
       invoiceNumber: order.invoiceNumber,
       status: order.status,
       paidAt: order.paidAt,
+      fulfilledAt: order.fulfilledAt || null,
       sn: order.sn,
+      supplierRef: order.supplierRef || null,
       supplierStatus: order.supplierStatus,
       totalAmount: order.totalAmount,
     };
